@@ -1,0 +1,43 @@
+---
+title: "P8105 Homework 6"
+output: github_document
+---
+
+```{r message=FALSE}
+library(tidyverse)
+library(p8105.datasets)
+
+data("weather_df")
+```
+
+## Problem 1
+
+```{r}
+homi_df =
+  read_csv("data/homicide-data.csv") |>
+  janitor::clean_names() |>
+  mutate(
+    city_state = str_c(city, ", ", state),
+    resolved = as.numeric(disposition == "Closed by arrest"),
+    victim_age = as.numeric(victim_age)
+  ) |>
+  filter(
+    !city_state %in% c("Dallas, TX", "Phoenix, AZ", "Kansas City, MO", "Tulsa, AL"),
+    victim_race %in% c("White", "Black")
+    )
+```
+
+## Problem 2
+
+```{r}
+
+```
+
+## Problem 3
+
+```{r}
+birth_df =
+  read_csv("data/birthweight.csv") |>
+  janitor::clean_names()
+```
+
