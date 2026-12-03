@@ -6,13 +6,35 @@ output: github_document
 ```{r message=FALSE}
 library(tidyverse)
 library(p8105.datasets)
+library(modelr)
 
 data("weather_df")
+set.seed(1)
+```
+
+```{r}
+knitr::opts_chunk$set(
+  fig.width = 8,
+  fig.asp = .8,
+  out.width = "90%"
+)
+
+theme_set(theme_minimal() + theme(legend.position = "bottom"))
+
+options(
+  ggplot2.continuous.colour = "viridis",
+  ggplot2.continuous.fill = "viridis"
+)
+
+scale_colour_discrete = scale_colour_viridis_d
+scale_fill_discrete = scale_fill_viridis_d
 ```
 
 ## Problem 1
 
-```{r}
+Uploading the dataset, filtering and making sure variables are of correct form.
+
+```{r message=FALSE}
 homi_df =
   read_csv("data/homicide-data.csv") |>
   janitor::clean_names() |>
@@ -27,17 +49,227 @@ homi_df =
     )
 ```
 
-## Problem 2
+**Logistic regression for Baltimore, MD**
 
 ```{r}
-
+baltimore_df =
+  homi_df |>
+  filter(city_state == "Baltimore, MD")
 ```
+
+```{r}
+balt_log =
+  baltimore_df |>
+  glm(resolved ~ victim_age + victim_sex + victim_race, data = _, 
+      family = binomial())
+
+balt_log |>
+  broom::tidy(conf.int = TRUE) |>
+  mutate(
+    OR = exp(estimate),
+    OR_lower = exp(conf.low),
+    OR_upper = exp(conf.high)
+    ) |>
+  select(term, OR, OR_lower, OR_upper, p.value) |>
+  knitr::kable(digits = 3)
+```
+
+Adjusting for victim age in Baltimore, MD, being a White victim was associated with 2.32 times the odds of having a resolved homicide as compared to being a Black victim (95% CI: 1.650, 3.276), and being a male victim was associated with 0.426 times the odds of having a resolved homicide as compared to being a female victim (95% CI: 0.324, 0.558). 
+
+**Logistic regression for all cities**
+
+```{r message=FALSE}
+city_log =
+  homi_df |>
+  nest(data = -city_state) |>
+  mutate(
+    models = map(data, \(df) glm(resolved ~ victim_age + victim_sex + victim_race,
+                                 data = df, family = binomial())),
+    results = map(models, \(m) broom::tidy(m, conf.int = TRUE))
+  ) |>
+  select(city_state, results) |>
+  unnest(results) |>
+  filter(term == "victim_sexMale") |>
+  mutate(
+    OR = exp(estimate),
+    OR_lower = exp(conf.low),
+    OR_upper = exp(conf.high)
+  ) |>
+  select(city_state, OR, OR_lower, OR_upper)
+```
+
+```{r}
+city_log |>
+  mutate(city_state = fct_reorder(city_state, OR)) |>
+  ggplot(aes(x = OR, y = city_state)) +
+  geom_point() +
+  geom_errorbar(aes(xmin = OR_lower, xmax = OR_upper)) +
+  labs(
+    title = "Adjusted odds of Homicide Resolution by Victim Sex",
+    x = "Odds Ratio",
+    y = "City"
+  )
+```
+
+Albuquerque, NM had the highest OR, and New York, NY had the lowest. ORs over 1 mean that in these cities, there were higher odds of a homicide being resolved if the victim was of the male sex. ORs below 1 mean that there were higher odds of a homicide being resolved if the victim was of the female sex. Overall, it was much more frequent that being of the female sex was associated with higher odds of homicide resolution. This being said, many cities' CIs include 1, indicating that the difference between sexes is not statistically significant for these cities.  
+
+## Problem 2
+
+**Bootstrapping** 
+
+```{r}
+weather_boot_df =
+  weather_df |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    models = map(strap, \(df) lm(tmax ~ tmin + prcp, data = df)),
+    glance_results = map(models, broom::glance),
+    tidy_results = map(models, broom::tidy)
+  )
+```
+
+**r^2 estimate**
+
+```{r}
+r2_df =
+  weather_boot_df |>
+  select(.id, glance_results) |>
+  unnest(glance_results) |>
+  select(.id, r.squared)
+```
+
+**β1/β2 estimate**
+
+```{r}
+beta_df =
+  weather_boot_df |>
+  select(.id, tidy_results) |>
+  unnest(tidy_results) |>
+  select(.id, term, estimate) |>
+  pivot_wider(names_from = term, values_from = estimate) |>
+  mutate(beta_ratio = tmin / prcp)
+```
+
+**Plotting r^2 estimates**
+
+```{r}
+r2_df |>
+  ggplot(aes(x = r.squared)) +
+  geom_density() +
+  labs(title = "Bootstrap distribution of r-squared", x = "r-squared")
+```
+
+**Plotting β1/β2 estimates**
+
+```{r}
+beta_df |>
+  ggplot(aes(x = beta_ratio)) +
+  geom_density() +
+  labs(title = "Bootstrap distribution of β1 / β2", x = "β1 / β2")
+```
+
+**95% CI for r^2**
+
+```{r}
+r2_df |>
+  summarize(
+    lower = quantile(r.squared, 0.025),
+    upper = quantile(r.squared, 0.975)
+  )
+```
+
+**95% CI for β1/β2**
+
+```{r}
+beta_df |>
+  summarize(
+    lower = quantile(beta_ratio, 0.025),
+    upper = quantile(beta_ratio, 0.975)
+  )
+```
+
+* The r^2 bootstrap distribution looks relatively normal, centered around 0.941 (95% CI: 0.934, 0.947). This means that `tmin` and `prcp` are associated with around 94.1% of variation in `tmax`.
+* The β1/β2 bootstrap distribution looks left skewed, with its peak around -175 (95% CI: -280, -126). Its tail extends towards the more negative ratio values. A normal CI isn't accurate in this scenario due to the skewed shape, hence the usefulness of the bootstrapping practice. 
 
 ## Problem 3
 
 ```{r}
-birth_df =
+birthweight_df =
   read_csv("data/birthweight.csv") |>
-  janitor::clean_names()
+  janitor::clean_names() |>
+  mutate(
+    babysex = factor(babysex, levels = c(1, 2), labels = c("male", "female")),
+    frace = factor(frace),
+    mrace = factor(mrace),
+    malform = factor(malform)
+  )
 ```
 
+The data has `r nrow(birthweight_df)` observations and `r ncol(birthweight_df)` variables. I converted `babysex`, `frace`, `mrace`, and `malform` to factors. There are `r sum(is.na(birthweight_df))` missing values.
+
+**Hypothesized variables impacting birthweight:**
+
+* `fincome` : less nourishment with less access to resources
+* `ppbmi` : less health in mother with significantly high/low bmi might impact baby growth
+* `momage` : old or young age may impact health of baby
+
+I also considered the previous number of low birthweight babies (`pnumlbw`) but every mother in the dataset had a value of 0, so I didn't include it.
+
+```{r}
+hyp_mod = lm(bwt ~ fincome + ppbmi + momage, data = birthweight_df)
+
+birthweight_df |>
+  add_predictions(hyp_mod) |>
+  add_residuals(hyp_mod) |>
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = .3) +
+  labs(
+    title = "Residuals versus Fitted Values",
+    x = "Fitted Values",
+    y = "Residuals"
+  )
+```
+
+Residuals are centered around zero with no distinctive trend. There is a fair amount of vertical spread, signifying a lack of accuracy of this model. 
+
+**Graphing a Comparison of Cross Validation Prediction Error**
+
+```{r}
+cv_df =
+  crossv_mc(birthweight_df, 100) |>
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  ) |>
+  mutate(
+    hyp_mod = map(train, \(df) lm(bwt ~ fincome + ppbmi + momage, data = df)),
+    main_mod = map(train, \(df) lm(bwt ~ blength + gaweeks, data = df)),
+    int_mod = map(train, \(df) lm(bwt ~ bhead * blength * babysex, data = df))
+  ) |>
+  mutate(
+    rmse_hyp = map2_dbl(hyp_mod, test, rmse),
+    rmse_main = map2_dbl(main_mod, test, rmse),
+    rmse_int = map2_dbl(int_mod, test, rmse)
+  )
+```
+
+```{r}
+cv_df |>
+  select(starts_with("rmse")) |>
+  pivot_longer(
+    everything(),
+    names_to = "model",
+    values_to = "rmse",
+    names_prefix = "rmse_"
+  ) |>
+  mutate(model = fct_inorder(model)) |>
+  ggplot(aes(x = model, y = rmse)) +
+  geom_violin() +
+  labs(
+    title = "Cross-validated Prediction Error by Model Type",
+    x = "Model Type",
+    y = "RMSE"
+  )
+```
+
+My hypothesized model was the least accurate, resulting in the highest RMSE (around 500). The interaction model had the lowest RMSE (around 290). The main effects model fell in the middle in terms of accuracy, with a RMSE around 325. This makes sense that the interaction model would be the most accurate, as this one measures relatively direct indicators of birth weight. 
